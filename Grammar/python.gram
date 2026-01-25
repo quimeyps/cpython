@@ -285,15 +285,19 @@ params[arguments_ty]:
     | invalid_parameters
     | parameters
 
+# To handle the invalid case of having the first parameter in the function (whatever its category,
+# pos only, keyword only, etc) we use the ! to match against '@' without consuming
+# the character. In that way, we can handle the error message in in the next pass adding
+# four rules at the start of invalid_parameters
 parameters[arguments_ty]:
-    | a=slash_no_default b[asdl_arg_seq*]=param_no_default* c=param_with_default* d=[star_etc] {
+    | !'@' a=slash_no_default b[asdl_arg_seq*]=param_no_default* c=param_with_default* d=[star_etc] {
         _PyPegen_make_arguments(p, a, NULL, b, c, d) }
-    | a=slash_with_default b=param_with_default* c=[star_etc] {
+    | !'@' a=slash_with_default b=param_with_default* c=[star_etc] {
         _PyPegen_make_arguments(p, NULL, a, NULL, b, c) }
-    | a[asdl_arg_seq*]=param_no_default+ b=param_with_default* c=[star_etc] {
+    | !'@' a[asdl_arg_seq*]=param_no_default+ b=param_with_default* c=[star_etc] {
         _PyPegen_make_arguments(p, NULL, NULL, a, b, c) }
-    | a=param_with_default+ b=[star_etc] { _PyPegen_make_arguments(p, NULL, NULL, NULL, a, b)}
-    | a=star_etc { _PyPegen_make_arguments(p, NULL, NULL, NULL, NULL, a) }
+    | !'@' a=param_with_default+ b=[star_etc] { _PyPegen_make_arguments(p, NULL, NULL, NULL, a, b)}
+    | !('*' ',' '@') a=star_etc { _PyPegen_make_arguments(p, NULL, NULL, NULL, NULL, a) }
 
 # Some duplication here because we can't write (',' | &')'),
 # which is because we don't support empty alternatives (yet).
@@ -331,6 +335,9 @@ kwds[arg_ty]:
 # - No comma, optional type comment, must be followed by close paren
 # The latter form is for a final parameter without trailing comma.
 #
+
+
+
 param_no_default[arg_ty]:
     | a=param ',' tc=TYPE_COMMENT? { _PyPegen_add_type_comment_to_arg(p, a, tc) }
     | a=param tc=TYPE_COMMENT? &')' { _PyPegen_add_type_comment_to_arg(p, a, tc) }
@@ -343,15 +350,22 @@ param_with_default[NameDefaultPair*]:
 param_maybe_default[NameDefaultPair*]:
     | a=param c=default? ',' tc=TYPE_COMMENT? { _PyPegen_name_default_pair(p, a, c, tc) }
     | a=param c=default? tc=TYPE_COMMENT? &')' { _PyPegen_name_default_pair(p, a, c, tc) }
+
+# Split param in two classes, with bind_attr ('@') and without it  
+param_with_bind_attr[arg_ty]: '@' a=NAME b=annotation? { _PyAST_arg(a->v.Name.id, b, NULL, 1, EXTRA) }
+param_without_bind_attr[arg_ty]: a=NAME b=annotation? { _PyAST_arg(a->v.Name.id, b, NULL, 0, EXTRA) }
 param[arg_ty]: 
-    | '@' a=NAME b=annotation? { _PyAST_arg(a->v.Name.id, b, NULL, 1, EXTRA) }
-    | a=NAME b=annotation? { _PyAST_arg(a->v.Name.id, b, NULL, 0, EXTRA) }
+    | a=param_with_bind_attr {a}
+    | a=param_without_bind_attr {a}
+param_with_bind_attr_star_annotation[arg_ty]: '@' a=NAME b=star_annotation { _PyAST_arg(a->v.Name.id, b, NULL, 1, EXTRA) }
+param_without_bind_attr_star_annotation[arg_ty]: a=NAME b=star_annotation { _PyAST_arg(a->v.Name.id, b, NULL, 0, EXTRA) }
 param_star_annotation[arg_ty]: 
-    | '@' a=NAME b=star_annotation { _PyAST_arg(a->v.Name.id, b, NULL, 1, EXTRA) }
-    | a=NAME b=star_annotation { _PyAST_arg(a->v.Name.id, b, NULL, 0, EXTRA) }
+    | a=param_with_bind_attr_star_annotation {a}
+    | a=param_without_bind_attr_star_annotation  {a}
 annotation[expr_ty]: ':' a=expression { a }
 star_annotation[expr_ty]: ':' a=star_expression { a }
 default[expr_ty]: '=' a=expression { a } | invalid_default
+
 
 # If statement
 # ------------
@@ -1161,6 +1175,18 @@ invalid_dict_comprehension:
     | '{' a='**' bitwise_or for_if_clauses '}' {
         RAISE_SYNTAX_ERROR_KNOWN_LOCATION(a, "dict unpacking cannot be used in dict comprehension") }
 invalid_parameters:
+    # The first four rules handle the invalid case of using the bind_attr as the first parameter
+    # One of the rules handle the possibility of having the first parameter of the function as a
+    # a keyword argument, and that first argument it has also the bind_attr  
+    # I tried to merge these two first options with ( | ), but I got a compile error
+    | a=param_with_bind_attr_star_annotation {
+        RAISE_SYNTAX_ERROR_KNOWN_LOCATION(a, "bind_attr '@' in the first function parameter") }
+    | a=param_with_bind_attr {
+        RAISE_SYNTAX_ERROR_KNOWN_LOCATION(a, "bind_attr '@' in the first function parameter") }
+    | "*" ',' a=param_with_bind_attr_star_annotation {
+        RAISE_SYNTAX_ERROR_KNOWN_LOCATION(a, "bind_attr '@' in the first function parameter") }
+    | "*" ',' a=param_with_bind_attr {
+        RAISE_SYNTAX_ERROR_KNOWN_LOCATION(a, "bind_attr '@' in the first function parameter") }
     | param_no_default* invalid_parameters_helper a=param_no_default {
         RAISE_SYNTAX_ERROR_KNOWN_LOCATION(a, "non-default argument follows default argument") }
     | param_no_default* a='(' param_no_default+ ','? b=')' {
