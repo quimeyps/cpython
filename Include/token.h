@@ -59,19 +59,20 @@ extern "C" {
 #define DOUBLESTAREQUAL 46
 #define DOUBLESLASH     47
 #define DOUBLESLASHEQUAL 48
-#define AT              49
-#define ATEQUAL         50
-#define RARROW          51
-#define ELLIPSIS        52
-#define COLONEQUAL      53
-#define OP              54
-#define AWAIT           55
-#define ASYNC           56
-#define TYPE_IGNORE     57
-#define TYPE_COMMENT    58
-#define SOFT_KEYWORD    59
-#define ERRORTOKEN      60
-#define N_TOKENS        64
+#define ATDOT           49
+#define AT              50
+#define ATEQUAL         51
+#define RARROW          52
+#define ELLIPSIS        53
+#define COLONEQUAL      54
+#define OP              55
+#define AWAIT           56
+#define ASYNC           57
+#define TYPE_IGNORE     58
+#define TYPE_COMMENT    59
+#define SOFT_KEYWORD    60
+#define ERRORTOKEN      61
+#define N_TOKENS        65
 #define NT_OFFSET       256
 
 /* Special definitions for cooperation with parser */

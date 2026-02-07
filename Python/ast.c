@@ -194,6 +194,9 @@ validate_expr(struct validator *state, expr_ty exp, expr_context_ty ctx)
 
     /* First check expression context. */
     switch (exp->kind) {
+    case AttributeOfSelf_kind:
+        actual_ctx = exp->v.AttributeOfSelf.ctx;
+        break;
     case Attribute_kind:
         actual_ctx = exp->v.Attribute.ctx;
         break;
@@ -328,6 +331,10 @@ validate_expr(struct validator *state, expr_ty exp, expr_context_ty ctx)
             ret = validate_expr(state, exp->v.FormattedValue.format_spec, Load);
             break;
         }
+        ret = 1;
+        break;
+    case AttributeOfSelf_kind:
+        // Treated exactly the same as Name_kind (except for the context checking in the previous switch)
         ret = 1;
         break;
     case Attribute_kind:

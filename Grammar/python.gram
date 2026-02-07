@@ -793,6 +793,7 @@ await_primary[expr_ty] (memo):
     | AWAIT a=primary { CHECK_VERSION(expr_ty, 5, "Await expressions are", _PyAST_Await(a, EXTRA)) }
     | primary
 
+
 primary[expr_ty]:
     | a=primary '.' b=NAME { _PyAST_Attribute(a, b->v.Name.id, Load, EXTRA) }
     | a=primary b=genexp { _PyAST_Call(a, CHECK(asdl_expr_seq*, (asdl_expr_seq*)_PyPegen_singleton_seq(p, b)), NULL, EXTRA) }
@@ -802,7 +803,9 @@ primary[expr_ty]:
                  (b) ? ((expr_ty) b)->v.Call.keywords : NULL,
                  EXTRA) }
     | a=primary '[' b=slices ']' { _PyAST_Subscript(a, b, Load, EXTRA) }
+    | '@.' b=NAME { _PyAST_AttributeOfSelf(b->v.Name.id, Load, EXTRA) }
     | atom
+
 
 slices[expr_ty]:
     | a=slice !',' { a }
@@ -1007,6 +1010,7 @@ star_target[expr_ty] (memo):
 target_with_star_atom[expr_ty] (memo):
     | a=t_primary '.' b=NAME !t_lookahead { _PyAST_Attribute(a, b->v.Name.id, Store, EXTRA) }
     | a=t_primary '[' b=slices ']' !t_lookahead { _PyAST_Subscript(a, b, Store, EXTRA) }
+    | '@.' a=NAME !t_lookahead { _PyAST_AttributeOfSelf(a->v.Name.id, Store, EXTRA) }
     | star_atom
 
 star_atom[expr_ty]:
@@ -1023,6 +1027,7 @@ single_target[expr_ty]:
 single_subscript_attribute_target[expr_ty]:
     | a=t_primary '.' b=NAME !t_lookahead { _PyAST_Attribute(a, b->v.Name.id, Store, EXTRA) }
     | a=t_primary '[' b=slices ']' !t_lookahead { _PyAST_Subscript(a, b, Store, EXTRA) }
+    | '@.' a=NAME !t_lookahead { _PyAST_AttributeOfSelf(a->v.Name.id, Store, EXTRA) }
 
 t_primary[expr_ty]:
     | a=t_primary '.' b=NAME &t_lookahead { _PyAST_Attribute(a, b->v.Name.id, Load, EXTRA) }
@@ -1034,6 +1039,7 @@ t_primary[expr_ty]:
                  (b) ? ((expr_ty) b)->v.Call.args : NULL,
                  (b) ? ((expr_ty) b)->v.Call.keywords : NULL,
                  EXTRA) }
+    | '@.' a=NAME &t_lookahead { _PyAST_AttributeOfSelf(a->v.Name.id, Load, EXTRA) }
     | a=atom &t_lookahead { a }
 
 t_lookahead: '(' | '[' | '.'

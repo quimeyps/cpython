@@ -181,6 +181,10 @@
 
    Token value for ``"//="``.
 
+.. data:: ATDOT
+
+   Token value for ``"@."``.
+
 .. data:: AT
 
    Token value for ``"@"``.

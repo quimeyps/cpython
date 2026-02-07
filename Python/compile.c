@@ -315,6 +315,7 @@ struct compiler {
     PyFutureFeatures *c_future; /* pointer to module's __future__ */
     PyCompilerFlags *c_flags;
 
+    identifier self_id;
     int c_optimize;              /* optimization level */
     int c_interactive;           /* true if in interactive mode */
     int c_nestlevel;
@@ -379,6 +380,8 @@ static int compiler_async_for(struct compiler *, stmt_ty);
 static int validate_keywords(struct compiler *c, asdl_keyword_seq *keywords);
 static int compiler_autoassign_args(struct compiler *c, const struct _arguments *args);
 static int compiler_autoassign_single_arg(struct compiler *, identifier , identifier);
+static int compiler_find_self_id_in_args(struct compiler *c, const struct _arguments *args);
+
 static int compiler_call_simple_kw_helper(struct compiler *c,
                                           asdl_keyword_seq *keywords,
                                           Py_ssize_t nkwelts);
@@ -2631,7 +2634,10 @@ compiler_function(struct compiler *c, stmt_ty s, int is_async)
         return 0;
     }
 
-
+    if (!compiler_find_self_id_in_args(c, args)) {
+        return 0;
+    }
+    
     for (i = docstring ? 1 : 0; i < asdl_seq_LEN(body); i++) {
         VISIT_IN_SCOPE(c, stmt, (stmt_ty)asdl_seq_GET(body, i));
     }
@@ -2655,6 +2661,7 @@ compiler_function(struct compiler *c, stmt_ty s, int is_async)
 
     if (!compiler_apply_decorators(c, decos))
         return 0;
+    c->self_id = NULL;
     return compiler_nameop(c, name, Store);
 }
 
@@ -2701,6 +2708,29 @@ compiler_autoassign_args(struct compiler *c, const struct _arguments *args) {
         }
     }
 
+    return 1;
+}
+
+static int
+compiler_find_self_id_in_args(struct compiler *c, const struct _arguments *args) {
+    Py_ssize_t posonlyarg_count = asdl_seq_LEN(args->posonlyargs);
+    Py_ssize_t arg_count = asdl_seq_LEN(args->args);
+    Py_ssize_t i;
+    c->self_id = NULL;
+
+    for (i = 0; i < posonlyarg_count; i++){
+        arg_ty argument = ((arg_ty) asdl_seq_GET(args->posonlyargs, i));
+        if (c->self_id == NULL) {
+            c->self_id = argument->arg;
+        }
+    }
+
+    for (i = 0; i < arg_count; i++){
+        arg_ty argument = ((arg_ty) asdl_seq_GET(args->args, i));
+        if (c->self_id == NULL) {
+            c->self_id = argument->arg;
+        }
+    }
     return 1;
 }
 
@@ -5875,6 +5905,33 @@ compiler_visit_expr1(struct compiler *c, expr_ty e)
             break;
         }
         break;
+    case AttributeOfSelf_kind:
+        //return compiler_nameop(c, e->v.AttributeOfSelf.attr, e->v.AttributeOfSelf.ctx);
+        if (!compiler_nameop(c, c->self_id, Load))
+            return 0;
+        switch (e->v.AttributeOfSelf.ctx) {
+        case Load:
+        {
+            int old_lineno = c->u->u_lineno;
+            c->u->u_lineno = e->end_lineno;
+            ADDOP_NAME(c, LOAD_ATTR, e->v.AttributeOfSelf.attr, names);
+            c->u->u_lineno = old_lineno;
+            break;
+        }
+        case Store:
+            if (forbidden_name(c, e->v.AttributeOfSelf.attr, e->v.AttributeOfSelf.ctx)) {
+                return 0;
+            }
+            int old_lineno = c->u->u_lineno;
+            c->u->u_lineno = e->end_lineno;
+            ADDOP_NAME(c, STORE_ATTR, e->v.AttributeOfSelf.attr, names);
+            c->u->u_lineno = old_lineno;
+            break;
+        case Del:
+            ADDOP_NAME(c, DELETE_ATTR, e->v.AttributeOfSelf.attr, names);
+            break;
+        }
+        break;
     case Subscript_kind:
         return compiler_subscript(c, e);
     case Starred_kind:
@@ -5931,13 +5988,26 @@ compiler_augassign(struct compiler *c, stmt_ty s)
     SET_LOC(c, e);
 
     switch (e->kind) {
+    case AttributeOfSelf_kind:
+        if (!compiler_nameop(c, c->self_id, Load))
+            return 0;
+        ADDOP_I(c, COPY, 1);
+        {
+            int old_lineno = c->u->u_lineno;
+            c->u->u_lineno = e->end_lineno;
+            ADDOP_NAME(c, LOAD_ATTR, e->v.AttributeOfSelf.attr, names);
+            c->u->u_lineno = old_lineno;
+        }
+        break;
     case Attribute_kind:
         VISIT(c, expr, e->v.Attribute.value);
         ADDOP_I(c, COPY, 1);
-        int old_lineno = c->u->u_lineno;
-        c->u->u_lineno = e->end_lineno;
-        ADDOP_NAME(c, LOAD_ATTR, e->v.Attribute.attr, names);
-        c->u->u_lineno = old_lineno;
+        {
+            int old_lineno = c->u->u_lineno;
+            c->u->u_lineno = e->end_lineno;
+            ADDOP_NAME(c, LOAD_ATTR, e->v.Attribute.attr, names);
+            c->u->u_lineno = old_lineno;
+        }
         break;
     case Subscript_kind:
         VISIT(c, expr, e->v.Subscript.value);
@@ -5968,6 +6038,11 @@ compiler_augassign(struct compiler *c, stmt_ty s)
     SET_LOC(c, e);
 
     switch (e->kind) {
+     case AttributeOfSelf_kind:
+        c->u->u_lineno = e->end_lineno;
+        ADDOP_I(c, SWAP, 2);
+        ADDOP_NAME(c, STORE_ATTR, e->v.AttributeOfSelf.attr, names);
+        break;
     case Attribute_kind:
         c->u->u_lineno = e->end_lineno;
         ADDOP_I(c, SWAP, 2);
@@ -5990,6 +6065,15 @@ static int
 check_ann_expr(struct compiler *c, expr_ty e)
 {
     VISIT(c, expr, e);
+    ADDOP(c, POP_TOP);
+    return 1;
+}
+
+static int
+check_ann_expr_self(struct compiler *c)
+{
+    if (!compiler_nameop(c, c->self_id, Load))
+            return 0;
     ADDOP(c, POP_TOP);
     return 1;
 }
@@ -6074,6 +6158,14 @@ compiler_annassign(struct compiler *c, stmt_ty s)
             mangled = _Py_Mangle(c->u->u_private, targ->v.Name.id);
             ADDOP_LOAD_CONST_NEW(c, mangled);
             ADDOP(c, STORE_SUBSCR);
+        }
+        break;
+    case AttributeOfSelf_kind:
+        if (forbidden_name(c, targ->v.AttributeOfSelf.attr, Store))
+            return 0;
+        if (!s->v.AnnAssign.value &&
+            !check_ann_expr_self(c)) {
+            return 0;
         }
         break;
     case Attribute_kind:

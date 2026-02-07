@@ -37,6 +37,7 @@ void _PyAST_Fini(PyInterpreterState *interp)
     Py_CLEAR(state->AsyncFor_type);
     Py_CLEAR(state->AsyncFunctionDef_type);
     Py_CLEAR(state->AsyncWith_type);
+    Py_CLEAR(state->AttributeOfSelf_type);
     Py_CLEAR(state->Attribute_type);
     Py_CLEAR(state->AugAssign_type);
     Py_CLEAR(state->Await_type);
@@ -606,6 +607,10 @@ static const char * const Constant_fields[]={
 };
 static const char * const Attribute_fields[]={
     "value",
+    "attr",
+    "ctx",
+};
+static const char * const AttributeOfSelf_fields[]={
     "attr",
     "ctx",
 };
@@ -1331,6 +1336,7 @@ init_types(struct ast_state *state)
         "     | JoinedStr(expr* values)\n"
         "     | Constant(constant value, string? kind)\n"
         "     | Attribute(expr value, identifier attr, expr_context ctx)\n"
+        "     | AttributeOfSelf(identifier attr, expr_context ctx)\n"
         "     | Subscript(expr value, expr slice, expr_context ctx)\n"
         "     | Starred(expr value, expr_context ctx)\n"
         "     | Name(identifier id, expr_context ctx)\n"
@@ -1436,6 +1442,11 @@ init_types(struct ast_state *state)
                                       Attribute_fields, 3,
         "Attribute(expr value, identifier attr, expr_context ctx)");
     if (!state->Attribute_type) return 0;
+    state->AttributeOfSelf_type = make_type(state, "AttributeOfSelf",
+                                            state->expr_type,
+                                            AttributeOfSelf_fields, 2,
+        "AttributeOfSelf(identifier attr, expr_context ctx)");
+    if (!state->AttributeOfSelf_type) return 0;
     state->Subscript_type = make_type(state, "Subscript", state->expr_type,
                                       Subscript_fields, 3,
         "Subscript(expr value, expr slice, expr_context ctx)");
@@ -3103,6 +3114,35 @@ _PyAST_Attribute(expr_ty value, identifier attr, expr_context_ty ctx, int
 }
 
 expr_ty
+_PyAST_AttributeOfSelf(identifier attr, expr_context_ty ctx, int lineno, int
+                       col_offset, int end_lineno, int end_col_offset, PyArena
+                       *arena)
+{
+    expr_ty p;
+    if (!attr) {
+        PyErr_SetString(PyExc_ValueError,
+                        "field 'attr' is required for AttributeOfSelf");
+        return NULL;
+    }
+    if (!ctx) {
+        PyErr_SetString(PyExc_ValueError,
+                        "field 'ctx' is required for AttributeOfSelf");
+        return NULL;
+    }
+    p = (expr_ty)_PyArena_Malloc(arena, sizeof(*p));
+    if (!p)
+        return NULL;
+    p->kind = AttributeOfSelf_kind;
+    p->v.AttributeOfSelf.attr = attr;
+    p->v.AttributeOfSelf.ctx = ctx;
+    p->lineno = lineno;
+    p->col_offset = col_offset;
+    p->end_lineno = end_lineno;
+    p->end_col_offset = end_col_offset;
+    return p;
+}
+
+expr_ty
 _PyAST_Subscript(expr_ty value, expr_ty slice, expr_context_ty ctx, int lineno,
                  int col_offset, int end_lineno, int end_col_offset, PyArena
                  *arena)
@@ -4581,6 +4621,21 @@ ast2obj_expr(struct ast_state *state, void* _o)
             goto failed;
         Py_DECREF(value);
         value = ast2obj_expr_context(state, o->v.Attribute.ctx);
+        if (!value) goto failed;
+        if (PyObject_SetAttr(result, state->ctx, value) == -1)
+            goto failed;
+        Py_DECREF(value);
+        break;
+    case AttributeOfSelf_kind:
+        tp = (PyTypeObject *)state->AttributeOfSelf_type;
+        result = PyType_GenericNew(tp, NULL, NULL);
+        if (!result) goto failed;
+        value = ast2obj_identifier(state, o->v.AttributeOfSelf.attr);
+        if (!value) goto failed;
+        if (PyObject_SetAttr(result, state->attr, value) == -1)
+            goto failed;
+        Py_DECREF(value);
+        value = ast2obj_expr_context(state, o->v.AttributeOfSelf.ctx);
         if (!value) goto failed;
         if (PyObject_SetAttr(result, state->ctx, value) == -1)
             goto failed;
@@ -9459,6 +9514,54 @@ obj2ast_expr(struct ast_state *state, PyObject* obj, expr_ty* out, PyArena*
         if (*out == NULL) goto failed;
         return 0;
     }
+    tp = state->AttributeOfSelf_type;
+    isinstance = PyObject_IsInstance(obj, tp);
+    if (isinstance == -1) {
+        return 1;
+    }
+    if (isinstance) {
+        identifier attr;
+        expr_context_ty ctx;
+
+        if (_PyObject_LookupAttr(obj, state->attr, &tmp) < 0) {
+            return 1;
+        }
+        if (tmp == NULL) {
+            PyErr_SetString(PyExc_TypeError, "required field \"attr\" missing from AttributeOfSelf");
+            return 1;
+        }
+        else {
+            int res;
+            if (Py_EnterRecursiveCall(" while traversing 'AttributeOfSelf' node")) {
+                goto failed;
+            }
+            res = obj2ast_identifier(state, tmp, &attr, arena);
+            Py_LeaveRecursiveCall();
+            if (res != 0) goto failed;
+            Py_CLEAR(tmp);
+        }
+        if (_PyObject_LookupAttr(obj, state->ctx, &tmp) < 0) {
+            return 1;
+        }
+        if (tmp == NULL) {
+            PyErr_SetString(PyExc_TypeError, "required field \"ctx\" missing from AttributeOfSelf");
+            return 1;
+        }
+        else {
+            int res;
+            if (Py_EnterRecursiveCall(" while traversing 'AttributeOfSelf' node")) {
+                goto failed;
+            }
+            res = obj2ast_expr_context(state, tmp, &ctx, arena);
+            Py_LeaveRecursiveCall();
+            if (res != 0) goto failed;
+            Py_CLEAR(tmp);
+        }
+        *out = _PyAST_AttributeOfSelf(attr, ctx, lineno, col_offset,
+                                      end_lineno, end_col_offset, arena);
+        if (*out == NULL) goto failed;
+        return 0;
+    }
     tp = state->Subscript_type;
     isinstance = PyObject_IsInstance(obj, tp);
     if (isinstance == -1) {
@@ -12036,6 +12139,10 @@ astmodule_exec(PyObject *m)
         return -1;
     }
     if (PyModule_AddObjectRef(m, "Attribute", state->Attribute_type) < 0) {
+        return -1;
+    }
+    if (PyModule_AddObjectRef(m, "AttributeOfSelf",
+        state->AttributeOfSelf_type) < 0) {
         return -1;
     }
     if (PyModule_AddObjectRef(m, "Subscript", state->Subscript_type) < 0) {
